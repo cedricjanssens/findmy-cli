@@ -157,16 +157,8 @@ func tmpDir() string {
 func runPeople(args []string) {
 	opts, _ := parseOpts(args)
 
-	var people []findmy.Person
-	if findmy.DaemonRunning() {
-		raw, err := findmy.CallDaemon("people", struct{}{})
-		must(err)
-		must(json.Unmarshal(raw, &people))
-	} else {
-		var err error
-		people, err = findmy.FetchPeople(tmpDir(), opts.keep)
-		must(err)
-	}
+	people, err := findmy.GetPeople(tmpDir(), opts.keep)
+	must(err)
 
 	if opts.json {
 		emitJSON(people)
@@ -183,19 +175,8 @@ func runPerson(args []string) {
 	}
 	target := strings.Join(rest, " ")
 
-	var person *findmy.Person
-	if findmy.DaemonRunning() {
-		raw, err := findmy.CallDaemon("person", map[string]any{
-			"name": target,
-			"zoom": opts.zoom,
-		})
-		must(err)
-		must(json.Unmarshal(raw, &person))
-	} else {
-		var err error
-		person, err = findmy.FetchPerson(target, opts.zoom, tmpDir(), opts.keep)
-		must(err)
-	}
+	person, err := findmy.GetPerson(target, opts.zoom, tmpDir(), opts.keep)
+	must(err)
 
 	if opts.json {
 		emitJSON(person)
@@ -217,16 +198,8 @@ func runPerson(args []string) {
 func runDevices(args []string) {
 	opts, _ := parseOpts(args)
 
-	var devices []findmy.Device
-	if findmy.DaemonRunning() {
-		raw, err := findmy.CallDaemon("devices", struct{}{})
-		must(err)
-		must(json.Unmarshal(raw, &devices))
-	} else {
-		var err error
-		devices, err = findmy.FetchDevices(tmpDir())
-		must(err)
-	}
+	devices, err := findmy.GetDevices(tmpDir())
+	must(err)
 
 	if opts.json {
 		emitJSON(devices)

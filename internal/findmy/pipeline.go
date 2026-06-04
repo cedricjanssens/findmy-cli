@@ -37,8 +37,6 @@ func FetchPeople(tmpDir string, keepShot bool) ([]Person, error) {
 // FetchPerson fetches a specific person by name (exact then substring match),
 // optionally fetching the precise street address via UI zoom.
 func FetchPerson(target string, zoom bool, tmpDir string, keepShot bool) (*Person, error) {
-	target = strings.ToLower(strings.TrimSpace(target))
-
 	w, err := PreparePeople()
 	if err != nil {
 		return nil, err
@@ -62,21 +60,7 @@ func FetchPerson(target string, zoom bool, tmpDir string, keepShot bool) (*Perso
 	sidebarRightPx, textColMinPx, topMarginPx := PixelLayout(w, shot)
 	people := ParsePeople(lines, sidebarRightPx, textColMinPx, topMarginPx)
 
-	var match *Person
-	for i := range people {
-		if strings.EqualFold(strings.TrimSpace(people[i].Name), target) {
-			match = &people[i]
-			break
-		}
-	}
-	if match == nil {
-		for i := range people {
-			if strings.Contains(strings.ToLower(people[i].Name), target) {
-				match = &people[i]
-				break
-			}
-		}
-	}
+	match := findPerson(people, target)
 	if match == nil {
 		return nil, fmt.Errorf("no person matching %q in sidebar", target)
 	}
@@ -131,4 +115,61 @@ func ImageScale(w *Window, imagePath string) float64 {
 		scale = s
 	}
 	return scale
+}
+
+// findPerson selects the best match for target among people: an accent- and
+// case-tolerant exact match first, then a substring match. Returns nil if none.
+func findPerson(people []Person, target string) *Person {
+	key := foldName(target)
+	if key == "" {
+		return nil
+	}
+	for i := range people {
+		if foldName(people[i].Name) == key {
+			return &people[i]
+		}
+	}
+	for i := range people {
+		if strings.Contains(foldName(people[i].Name), key) {
+			return &people[i]
+		}
+	}
+	return nil
+}
+
+// accentFold maps lowercase precomposed Latin letters to their ASCII base so
+// names compare equal regardless of accents and ligatures.
+var accentFold = map[rune]string{
+	'à': "a", 'á': "a", 'â': "a", 'ä': "a", 'ã': "a", 'å': "a",
+	'ç': "c",
+	'è': "e", 'é': "e", 'ê': "e", 'ë': "e",
+	'ì': "i", 'í': "i", 'î': "i", 'ï': "i",
+	'ñ': "n",
+	'ò': "o", 'ó': "o", 'ô': "o", 'ö': "o", 'õ': "o",
+	'ù': "u", 'ú': "u", 'û': "u", 'ü': "u",
+	'ý': "y", 'ÿ': "y",
+	'æ': "ae", 'œ': "oe", 'ß': "ss",
+}
+
+// foldName produces an accent/case/whitespace-tolerant comparison key. It
+// lowercases, strips Unicode combining marks (so NFD "Cébdric" with a combining
+// accent folds the same as precomposed "Cédric"), and folds precomposed
+// French/Latin accented letters and ligatures to ASCII. This honours the
+// project's NFC-at-the-boundary rule so e.g. "Cédric", "cedric" and an
+// NFD-decomposed OCR reading all match.
+func foldName(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r >= 0x0300 && r <= 0x036F {
+			continue // combining diacritical mark (NFD accents)
+		}
+		if base, ok := accentFold[r]; ok {
+			b.WriteString(base)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }

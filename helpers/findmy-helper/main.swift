@@ -388,7 +388,10 @@ func cmdDaemonInstall(_ args: [String]) {
         "Label": "com.findmy-cli.daemon",
         "ProgramArguments": [binaryPath, "daemon", "start"],
         "RunAtLoad": true,
-        "KeepAlive": true,
+        // Restart only on crash (non-zero exit). A clean `findmy daemon stop`
+        // exits 0 and must stay stopped — plain KeepAlive=true would respawn it
+        // immediately, making `daemon stop` a no-op.
+        "KeepAlive": ["SuccessfulExit": false],
         "StandardOutPath": logPath,
         "StandardErrorPath": logPath,
         "EnvironmentVariables": ["HOME": home, "PATH": envPath]
@@ -407,12 +410,52 @@ func cmdDaemonInstall(_ args: [String]) {
     }
 
     let uid = getuid()
-    let r = shell("/bin/launchctl", ["bootstrap", "gui/\(uid)", plistPath])
-    // exit 36 = EALREADY (already running) — treat as success
-    let loaded = r.status == 0 || r.status == 36
+    let domain = "gui/\(uid)"
+    let label = "com.findmy-cli.daemon"
+
+    // bootstrap no-ops on an already-loaded service, so a re-install (e.g. after
+    // an upgrade that changed the binary path) would silently keep running the
+    // OLD plist. Boot it out first, reliably, before loading the new plist.
+    _ = bootoutUntilGone(domain, label)
+
+    let r = bootstrapUntilLoaded(domain, plistPath, label)
+    // Judge by the actual end state, not launchctl's version-dependent exit code.
+    let loaded = launchdLoaded(domain, label)
     let errMsg: String? = loaded ? nil
-        : (r.err.isEmpty ? "launchctl exited \(r.status)" : r.err.trimmingCharacters(in: .whitespacesAndNewlines))
+        : (r.err.isEmpty ? "launchctl bootstrap exited \(r.status)" : r.err.trimmingCharacters(in: .whitespacesAndNewlines))
     emit(DaemonInstallResult(binaryPath: binaryPath, plistPath: plistPath, installed: true, loaded: loaded, error: errMsg))
+}
+
+// launchdLoaded reports whether a service is registered in the given domain.
+// `launchctl print <domain>/<label>` exits 0 when loaded, non-zero otherwise —
+// a reliable check across macOS versions, unlike bootstrap/bootout exit codes.
+func launchdLoaded(_ domain: String, _ label: String) -> Bool {
+    return shell("/bin/launchctl", ["print", "\(domain)/\(label)"]).status == 0
+}
+
+// bootoutUntilGone unloads the service, retrying to ride out launchd's transient
+// "Input/output error" while a job is mid-teardown. It trusts the printed state,
+// not bootout's exit code. Returns true once the service is gone.
+@discardableResult
+func bootoutUntilGone(_ domain: String, _ label: String) -> Bool {
+    for _ in 0..<15 {
+        if !launchdLoaded(domain, label) { return true }
+        _ = shell("/bin/launchctl", ["bootout", "\(domain)/\(label)"])
+        Thread.sleep(forTimeInterval: 0.2)
+    }
+    return !launchdLoaded(domain, label)
+}
+
+// bootstrapUntilLoaded loads the plist, retrying to ride out the same transient
+// races. Returns the last launchctl result (for its stderr on failure).
+func bootstrapUntilLoaded(_ domain: String, _ plistPath: String, _ label: String) -> ProcessOutput {
+    var last = ProcessOutput(status: -1, out: "", err: "")
+    for _ in 0..<10 {
+        last = shell("/bin/launchctl", ["bootstrap", domain, plistPath])
+        if launchdLoaded(domain, label) { return last }
+        Thread.sleep(forTimeInterval: 0.2)
+    }
+    return last
 }
 
 struct DaemonUninstallResult: Encodable {
@@ -424,12 +467,16 @@ func cmdDaemonUninstall(_ args: [String]) {
     let home = NSHomeDirectory()
     let plistPath = "\(home)/Library/LaunchAgents/com.findmy-cli.daemon.plist"
     let uid = getuid()
-    let r = shell("/bin/launchctl", ["bootout", "gui/\(uid)", "com.findmy-cli.daemon"])
-    // exit 36 = not loaded — fine
-    let ok = r.status == 0 || r.status == 36
+    let domain = "gui/\(uid)"
+    let label = "com.findmy-cli.daemon"
+
+    // Reliably unload (retries past launchd's transient EIO), then remove the
+    // plist. Judged by end state, so it's idempotent on an already-absent daemon.
+    let gone = bootoutUntilGone(domain, label)
     try? FileManager.default.removeItem(atPath: plistPath)
-    let errMsg: String? = ok ? nil
-        : (r.err.isEmpty ? "launchctl exited \(r.status)" : r.err.trimmingCharacters(in: .whitespacesAndNewlines))
+
+    let ok = gone
+    let errMsg: String? = ok ? nil : "service still loaded after bootout"
     emit(DaemonUninstallResult(ok: ok, error: errMsg))
 }
 

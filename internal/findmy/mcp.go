@@ -13,6 +13,10 @@ import (
 // server process itself needs no TCC grants.
 func ServeMCP() error {
 	scanner := bufio.NewScanner(os.Stdin)
+	// MCP frames can exceed bufio.Scanner's default 64 KB line cap (large
+	// tools/list results, batched arguments); raise it so a big-but-valid
+	// frame doesn't silently kill the server mid-session.
+	scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetEscapeHTML(false)
 
@@ -23,6 +27,11 @@ func ServeMCP() error {
 		}
 		var msg mcpMsg
 		if err := json.Unmarshal([]byte(line), &msg); err != nil {
+			// Malformed frame: reply with a JSON-RPC parse error (id null)
+			// rather than leaving the client waiting for a response.
+			if encErr := enc.Encode(parseErrorResponse()); encErr != nil {
+				return encErr // stdout closed (parent gone) → exit cleanly
+			}
 			continue
 		}
 		// Notifications have no id — ignore them
@@ -30,9 +39,18 @@ func ServeMCP() error {
 			continue
 		}
 		resp := mcpHandle(msg)
-		enc.Encode(resp)
+		if err := enc.Encode(resp); err != nil {
+			return err // stdout closed (parent gone) → exit cleanly
+		}
 	}
 	return scanner.Err()
+}
+
+// parseErrorResponse is the JSON-RPC 2.0 reply for an unparseable frame:
+// {"jsonrpc":"2.0","id":null,"error":{"code":-32700,...}}.
+func parseErrorResponse() mcpMsg {
+	null := json.RawMessage("null")
+	return mcpMsg{JSONRPC: "2.0", ID: &null, Error: &mcpErr{Code: -32700, Message: "parse error"}}
 }
 
 type mcpMsg struct {
@@ -121,7 +139,6 @@ func mcpCall(rawParams json.RawMessage) (json.RawMessage, *mcpErr) {
 
 	const tmp = "/tmp/findmy-cli"
 	os.MkdirAll(tmp, 0o755)
-	useDaemon := DaemonRunning()
 
 	var (
 		text    string
@@ -131,15 +148,7 @@ func mcpCall(rawParams json.RawMessage) (json.RawMessage, *mcpErr) {
 	switch p.Name {
 	case "findmy_people":
 		var people []Person
-		if useDaemon {
-			raw, err := CallDaemon("people", struct{}{})
-			if err == nil {
-				err = json.Unmarshal(raw, &people)
-			}
-			callErr = err
-		} else {
-			people, callErr = FetchPeople(tmp, false)
-		}
+		people, callErr = GetPeople(tmp, false)
 		if callErr == nil {
 			b, _ := json.MarshalIndent(people, "", "  ")
 			text = string(b)
@@ -154,15 +163,7 @@ func mcpCall(rawParams json.RawMessage) (json.RawMessage, *mcpErr) {
 			return nil, &mcpErr{Code: -32602, Message: "argument \"name\" is required"}
 		}
 		var person *Person
-		if useDaemon {
-			raw, err := CallDaemon("person", args)
-			if err == nil {
-				err = json.Unmarshal(raw, &person)
-			}
-			callErr = err
-		} else {
-			person, callErr = FetchPerson(args.Name, args.Zoom, tmp, false)
-		}
+		person, callErr = GetPerson(args.Name, args.Zoom, tmp, false)
 		if callErr == nil {
 			b, _ := json.MarshalIndent(person, "", "  ")
 			text = string(b)
@@ -170,15 +171,7 @@ func mcpCall(rawParams json.RawMessage) (json.RawMessage, *mcpErr) {
 
 	case "findmy_devices":
 		var devices []Device
-		if useDaemon {
-			raw, err := CallDaemon("devices", struct{}{})
-			if err == nil {
-				err = json.Unmarshal(raw, &devices)
-			}
-			callErr = err
-		} else {
-			devices, callErr = FetchDevices(tmp)
-		}
+		devices, callErr = GetDevices(tmp)
 		if callErr == nil {
 			b, _ := json.MarshalIndent(devices, "", "  ")
 			text = string(b)
