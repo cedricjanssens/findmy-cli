@@ -304,18 +304,198 @@ func cmdSetupCheck(_ args: [String]) {
     emit(result)
 }
 
+// MARK: - Daemon install/uninstall
+
+struct ProcessOutput {
+    let status: Int32
+    let out: String
+    let err: String
+}
+
+func shell(_ path: String, _ args: [String]) -> ProcessOutput {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: path)
+    p.arguments = args
+    let oPipe = Pipe(), ePipe = Pipe()
+    p.standardOutput = oPipe
+    p.standardError = ePipe
+    do { try p.run(); p.waitUntilExit() } catch {
+        return ProcessOutput(status: -1, out: "", err: error.localizedDescription)
+    }
+    let o = String(data: oPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    let e = String(data: ePipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    return ProcessOutput(status: p.terminationStatus, out: o, err: e)
+}
+
+// Locate the findmy binary alongside this helper, in standard install paths, or via PATH.
+func findFindMyBinary() -> String {
+    let exe = CommandLine.arguments[0]
+    let dir = (exe as NSString).deletingLastPathComponent
+    let sib = (dir as NSString).appendingPathComponent("findmy")
+    if FileManager.default.fileExists(atPath: sib) { return sib }
+    for prefix in ["/usr/local/bin", "/opt/homebrew/bin"] {
+        let p = "\(prefix)/findmy"
+        if FileManager.default.fileExists(atPath: p) { return p }
+    }
+    let envPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
+    for d in envPath.split(separator: ":") {
+        let p = "\(d)/findmy"
+        if FileManager.default.fileExists(atPath: p) { return p }
+    }
+    return ""
+}
+
+struct DaemonInstallResult: Encodable {
+    let binaryPath: String
+    let plistPath: String
+    let installed: Bool
+    let loaded: Bool
+    let error: String?
+}
+
+// cmdDaemonInstall writes a LaunchAgent plist for findmy-daemon and loads it
+// via `launchctl bootstrap`. After this call the daemon auto-starts at login.
+// The binary must later be granted Screen Recording + Accessibility in
+// System Settings → Privacy & Security.
+func cmdDaemonInstall(_ args: [String]) {
+    var binaryPath = ""
+    var i = 0
+    while i < args.count {
+        if args[i] == "--binary", i + 1 < args.count {
+            binaryPath = args[i + 1]; i += 2; continue
+        }
+        i += 1
+    }
+    if binaryPath.isEmpty { binaryPath = findFindMyBinary() }
+
+    guard !binaryPath.isEmpty else {
+        emit(DaemonInstallResult(binaryPath: "", plistPath: "", installed: false, loaded: false,
+            error: "findmy binary not found alongside findmy-helper or in PATH"))
+        return
+    }
+
+    let home = NSHomeDirectory()
+    let laDir = "\(home)/Library/LaunchAgents"
+    let plistPath = "\(laDir)/com.findmy-cli.daemon.plist"
+    let logPath = "/tmp/findmy-cli/daemon.log"
+
+    try? FileManager.default.createDirectory(atPath: laDir, withIntermediateDirectories: true)
+    try? FileManager.default.createDirectory(atPath: "/tmp/findmy-cli", withIntermediateDirectories: true)
+
+    // Build PATH that includes Homebrew so the daemon can find findmy-helper
+    let envPath = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"
+    let pdict: [String: Any] = [
+        "Label": "com.findmy-cli.daemon",
+        "ProgramArguments": [binaryPath, "daemon", "start"],
+        "RunAtLoad": true,
+        // Restart only on crash (non-zero exit). A clean `findmy daemon stop`
+        // exits 0 and must stay stopped — plain KeepAlive=true would respawn it
+        // immediately, making `daemon stop` a no-op.
+        "KeepAlive": ["SuccessfulExit": false],
+        "StandardOutPath": logPath,
+        "StandardErrorPath": logPath,
+        "EnvironmentVariables": ["HOME": home, "PATH": envPath]
+    ]
+    guard let data = try? PropertyListSerialization.data(fromPropertyList: pdict, format: .xml, options: 0) else {
+        emit(DaemonInstallResult(binaryPath: binaryPath, plistPath: plistPath, installed: false, loaded: false,
+            error: "PropertyListSerialization failed"))
+        return
+    }
+    do {
+        try data.write(to: URL(fileURLWithPath: plistPath), options: .atomic)
+    } catch {
+        emit(DaemonInstallResult(binaryPath: binaryPath, plistPath: plistPath, installed: false, loaded: false,
+            error: "write plist: \(error.localizedDescription)"))
+        return
+    }
+
+    let uid = getuid()
+    let domain = "gui/\(uid)"
+    let label = "com.findmy-cli.daemon"
+
+    // bootstrap no-ops on an already-loaded service, so a re-install (e.g. after
+    // an upgrade that changed the binary path) would silently keep running the
+    // OLD plist. Boot it out first, reliably, before loading the new plist.
+    _ = bootoutUntilGone(domain, label)
+
+    let r = bootstrapUntilLoaded(domain, plistPath, label)
+    // Judge by the actual end state, not launchctl's version-dependent exit code.
+    let loaded = launchdLoaded(domain, label)
+    let errMsg: String? = loaded ? nil
+        : (r.err.isEmpty ? "launchctl bootstrap exited \(r.status)" : r.err.trimmingCharacters(in: .whitespacesAndNewlines))
+    emit(DaemonInstallResult(binaryPath: binaryPath, plistPath: plistPath, installed: true, loaded: loaded, error: errMsg))
+}
+
+// launchdLoaded reports whether a service is registered in the given domain.
+// `launchctl print <domain>/<label>` exits 0 when loaded, non-zero otherwise —
+// a reliable check across macOS versions, unlike bootstrap/bootout exit codes.
+func launchdLoaded(_ domain: String, _ label: String) -> Bool {
+    return shell("/bin/launchctl", ["print", "\(domain)/\(label)"]).status == 0
+}
+
+// bootoutUntilGone unloads the service, retrying to ride out launchd's transient
+// "Input/output error" while a job is mid-teardown. It trusts the printed state,
+// not bootout's exit code. Returns true once the service is gone.
+@discardableResult
+func bootoutUntilGone(_ domain: String, _ label: String) -> Bool {
+    for _ in 0..<15 {
+        if !launchdLoaded(domain, label) { return true }
+        _ = shell("/bin/launchctl", ["bootout", "\(domain)/\(label)"])
+        Thread.sleep(forTimeInterval: 0.2)
+    }
+    return !launchdLoaded(domain, label)
+}
+
+// bootstrapUntilLoaded loads the plist, retrying to ride out the same transient
+// races. Returns the last launchctl result (for its stderr on failure).
+func bootstrapUntilLoaded(_ domain: String, _ plistPath: String, _ label: String) -> ProcessOutput {
+    var last = ProcessOutput(status: -1, out: "", err: "")
+    for _ in 0..<10 {
+        last = shell("/bin/launchctl", ["bootstrap", domain, plistPath])
+        if launchdLoaded(domain, label) { return last }
+        Thread.sleep(forTimeInterval: 0.2)
+    }
+    return last
+}
+
+struct DaemonUninstallResult: Encodable {
+    let ok: Bool
+    let error: String?
+}
+
+func cmdDaemonUninstall(_ args: [String]) {
+    let home = NSHomeDirectory()
+    let plistPath = "\(home)/Library/LaunchAgents/com.findmy-cli.daemon.plist"
+    let uid = getuid()
+    let domain = "gui/\(uid)"
+    let label = "com.findmy-cli.daemon"
+
+    // Reliably unload (retries past launchd's transient EIO), then remove the
+    // plist. Judged by end state, so it's idempotent on an already-absent daemon.
+    let gone = bootoutUntilGone(domain, label)
+    try? FileManager.default.removeItem(atPath: plistPath)
+
+    let ok = gone
+    let errMsg: String? = ok ? nil : "service still loaded after bootout"
+    emit(DaemonUninstallResult(ok: ok, error: errMsg))
+}
+
+// MARK: - Entry point
+
 let args = Array(CommandLine.arguments.dropFirst())
 guard let sub = args.first else {
-    die("usage: findmy-helper {window|ocr|click|scroll|drag|permissions|setup-check} ...")
+    die("usage: findmy-helper {window|ocr|click|scroll|drag|permissions|setup-check|daemon-install|daemon-uninstall} ...")
 }
 let rest = Array(args.dropFirst())
 switch sub {
-case "window": cmdWindow(rest)
-case "ocr": cmdOCR(rest)
-case "click": cmdClick(rest)
-case "drag": cmdDrag(rest)
-case "scroll": cmdScroll(rest)
-case "permissions": cmdPermissions(rest)
-case "setup-check": cmdSetupCheck(rest)
+case "window":           cmdWindow(rest)
+case "ocr":              cmdOCR(rest)
+case "click":            cmdClick(rest)
+case "drag":             cmdDrag(rest)
+case "scroll":           cmdScroll(rest)
+case "permissions":      cmdPermissions(rest)
+case "setup-check":      cmdSetupCheck(rest)
+case "daemon-install":   cmdDaemonInstall(rest)
+case "daemon-uninstall": cmdDaemonUninstall(rest)
 default: die("unknown subcommand: \(sub)")
 }

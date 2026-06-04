@@ -2,12 +2,12 @@ package main
 
 import (
 	"encoding/json"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/oshahine/findmy-cli/internal/findmy"
 )
@@ -29,6 +29,10 @@ func main() {
 		runRing(os.Args[2:])
 	case "alias":
 		runAlias(os.Args[2:])
+	case "daemon":
+		runDaemon(os.Args[2:])
+	case "mcp":
+		runMCP()
 	case "-h", "--help", "help":
 		usage()
 	default:
@@ -47,12 +51,31 @@ USAGE
   findmy phone <device|alias> [--keep]
   findmy ring <device|alias> [--confirm] [--keep]
   findmy alias [<name> <device>] [--delete <name>]
+  findmy daemon [install|uninstall|start|stop|status]
+  findmy mcp
 
 FLAGS
   --json      output JSON instead of a human-readable table
   --zoom      click to fetch the precise street address (person only)
   --confirm   required for ring — actually plays the sound (default: dry-run)
   --keep      preserve debug screenshots in /tmp/findmy-cli/
+
+DAEMON MODE (recommended)
+  Run the daemon once, grant Screen Recording + Accessibility to the
+  findmy binary, and all other callers (terminals, scripts, MCP clients)
+  delegate to it without needing their own TCC grants.
+
+    findmy daemon install          # install LaunchAgent + check TCC
+    findmy daemon start &          # start manually (if not using install)
+    findmy daemon status           # check if running
+    findmy daemon stop             # stop the daemon
+    findmy daemon uninstall        # remove LaunchAgent
+
+MCP SERVER
+  "findmy mcp" starts a Model Context Protocol server over stdio.
+  Add it to Claude Desktop / Claude Code as an MCP server:
+    {"command": "findmy", "args": ["mcp"]}
+  If the daemon is running the MCP server itself needs no TCC grants.
 
 RECOMMENDED SETUP
   Run "findmy-helper setup-check" to verify your environment.
@@ -88,7 +111,9 @@ EXAMPLES
   findmy alias Christel "iPhone14PM Christel"   # register alias
   findmy phone Christel                         # rings via alias
   findmy ring "iPhone14PM Christel"            # dry-run, locates button
-  findmy ring "iPhone14PM Christel" --confirm  # actually rings the device`)
+  findmy ring "iPhone14PM Christel" --confirm  # actually rings the device
+  findmy daemon start &                        # start daemon once
+  findmy mcp                                   # expose as MCP server`)
 	os.Exit(2)
 }
 
@@ -120,7 +145,6 @@ func parseOpts(args []string) (runOpts, []string) {
 			positional = append(positional, a)
 		}
 	}
-	_ = flag.CommandLine
 	return o, positional
 }
 
@@ -133,38 +157,14 @@ func tmpDir() string {
 func runPeople(args []string) {
 	opts, _ := parseOpts(args)
 
-	w, err := findmy.PreparePeople()
+	people, err := findmy.GetPeople(tmpDir(), opts.keep)
 	must(err)
-	shot := filepath.Join(tmpDir(), "people.png")
-	must(findmy.Capture(w, shot))
-	findmy.RestoreUserSpace() // switch back after capture
-	defer cleanup(shot, opts.keep)
-
-	lines, err := findmy.OCR(shot)
-	must(err)
-
-	sidebarRightPx, textColMinPx, topMarginPx := pixelLayout(w, shot)
-	people := findmy.ParsePeople(lines, sidebarRightPx, textColMinPx, topMarginPx)
 
 	if opts.json {
 		emitJSON(people)
 		return
 	}
-	if len(people) == 0 {
-		fmt.Println("(no people found)")
-		return
-	}
-	sort.SliceStable(people, func(i, j int) bool { return people[i].Name < people[j].Name })
-	for _, p := range people {
-		fmt.Printf("%s\n  %s", p.Name, p.Location)
-		if p.Staleness != "" {
-			fmt.Printf("  (%s)", p.Staleness)
-		}
-		if p.Distance != "" {
-			fmt.Printf("  [%s]", p.Distance)
-		}
-		fmt.Println()
-	}
+	printPeople(people)
 }
 
 func runPerson(args []string) {
@@ -173,125 +173,33 @@ func runPerson(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: findmy person <name> [--json] [--zoom]")
 		os.Exit(2)
 	}
-	target := strings.ToLower(strings.Join(rest, " "))
+	target := strings.Join(rest, " ")
 
-	w, err := findmy.PreparePeople()
+	person, err := findmy.GetPerson(target, opts.zoom, tmpDir(), opts.keep)
 	must(err)
-	shot := filepath.Join(tmpDir(), "people.png")
-	must(findmy.Capture(w, shot))
-	if !opts.zoom {
-		findmy.RestoreUserSpace() // switch back early if no zoom needed
-	}
-	defer cleanup(shot, opts.keep)
-
-	lines, err := findmy.OCR(shot)
-	must(err)
-
-	sidebarRightPx, textColMinPx, topMarginPx := pixelLayout(w, shot)
-	people := findmy.ParsePeople(lines, sidebarRightPx, textColMinPx, topMarginPx)
-
-	var match *findmy.Person
-	for i := range people {
-		if strings.EqualFold(strings.TrimSpace(people[i].Name), target) {
-			match = &people[i]
-			break
-		}
-	}
-	if match == nil {
-		for i := range people {
-			if strings.Contains(strings.ToLower(people[i].Name), target) {
-				match = &people[i]
-				break
-			}
-		}
-	}
-	if match == nil {
-		fmt.Fprintf(os.Stderr, "no person matching %q in sidebar\n", target)
-		os.Exit(1)
-	}
-
-	if opts.zoom {
-		detailShot := filepath.Join(tmpDir(), "detail.png")
-		defer cleanup(detailShot, opts.keep)
-		addr, err := findmy.DetailAddress(w, match, shot, detailShot)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "warning: zoom failed: %v\n", err)
-		} else if addr != "" {
-			match.Address = addr
-		}
-	}
 
 	if opts.json {
-		emitJSON(match)
+		emitJSON(person)
 		return
 	}
-	fmt.Printf("%s\n  %s", match.Name, match.Location)
-	if match.Address != "" {
-		fmt.Printf("\n  %s", match.Address)
+	fmt.Printf("%s\n  %s", person.Name, person.Location)
+	if person.Address != "" {
+		fmt.Printf("\n  %s", person.Address)
 	}
-	if match.Staleness != "" {
-		fmt.Printf("  (%s)", match.Staleness)
+	if person.Staleness != "" {
+		fmt.Printf("  (%s)", person.Staleness)
 	}
-	if match.Distance != "" {
-		fmt.Printf("  [%s]", match.Distance)
+	if person.Distance != "" {
+		fmt.Printf("  [%s]", person.Distance)
 	}
 	fmt.Println()
-}
-
-
-// pixelLayout returns the sidebar-right and name-column-left thresholds in
-// image pixels. The FindMy sidebar is ~340pt wide; the avatar column is
-// ~100pt with the avatar circle centered around 50pt, so an 80pt cutoff
-// drops centered avatar OCR fragments while admitting real name/location
-// text that begins around 90pt. We use a float scale because some displays
-// (e.g. a 4K dummy plug) report non-integer pixel-per-point ratios.
-func pixelLayout(w *findmy.Window, imagePath string) (sidebarRightPx, textColMinPx, topMarginPx int) {
-	scale := imageScale(w, imagePath)
-	return int(340 * scale), int(80 * scale), int(120 * scale)
-}
-
-func windowPointFromImagePoint(w *findmy.Window, imagePath string, px, py int) (int, int) {
-	scale := imageScale(w, imagePath)
-	return w.X + int(float64(px)/scale), w.Y + int(float64(py)/scale)
-}
-
-func imageScale(w *findmy.Window, imagePath string) float64 {
-	scale := 2.0
-	if info, err := imageSize(imagePath); err == nil && w.Width > 0 {
-		if s := float64(info.W) / float64(w.Width); s >= 1 {
-			scale = s
-		}
-	}
-	return scale
-}
-
-type imgInfo struct{ W, H int }
-
-func imageSize(path string) (imgInfo, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return imgInfo{}, err
-	}
-	defer f.Close()
-	cfg, _, err := decodeConfig(f)
-	if err != nil {
-		return imgInfo{}, err
-	}
-	return imgInfo{W: cfg.Width, H: cfg.Height}, nil
 }
 
 func runDevices(args []string) {
 	opts, _ := parseOpts(args)
 
-	w, err := findmy.PrepareDevices()
+	devices, err := findmy.GetDevices(tmpDir())
 	must(err)
-	defer findmy.RestoreUserSpace()
-
-	devices, err := findmy.ScanDevices(w, tmpDir())
-	must(err)
-
-	// Switch back to People tab for next run.
-	_ = findmy.SwitchTab(findmy.GetAppStrings().PeopleTab)
 
 	if opts.json {
 		emitJSON(devices)
@@ -344,7 +252,7 @@ func runPhone(args []string) {
 
 	_ = findmy.SwitchTab(findmy.GetAppStrings().PeopleTab)
 	findmy.RestoreUserSpace()
-	_ = opts.keep // keep flag handled by RingDevice's internal cleanup
+	_ = opts.keep
 }
 
 func runRing(args []string) {
@@ -368,8 +276,6 @@ func runRing(args []string) {
 	w, err := findmy.PrepareDevices()
 	must(err)
 
-	// Single-pass: scroll through the sidebar looking for the target device.
-	// No pre-scan — just scroll and OCR until found or exhausted.
 	match, err := findmy.FindDeviceByScroll(w, target, tmpDir())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -389,7 +295,6 @@ func runRing(args []string) {
 		fmt.Printf("Ringing %s...\n", match.Name)
 	}
 
-	// Restore People tab.
 	_ = findmy.SwitchTab(findmy.GetAppStrings().PeopleTab)
 	findmy.RestoreUserSpace()
 }
@@ -399,7 +304,6 @@ func runAlias(args []string) {
 
 	m := findmy.LoadAliases()
 
-	// findmy alias --delete <name>
 	for i, a := range rest {
 		if a == "--delete" || a == "-delete" {
 			if i+1 >= len(rest) {
@@ -425,7 +329,6 @@ func runAlias(args []string) {
 		}
 	}
 
-	// findmy alias (list)
 	if len(rest) == 0 {
 		if len(m) == 0 {
 			fmt.Println("(no aliases)")
@@ -437,7 +340,6 @@ func runAlias(args []string) {
 		return
 	}
 
-	// findmy alias <name> <device>
 	if len(rest) < 2 {
 		fmt.Fprintln(os.Stderr, "usage: findmy alias <name> <device>")
 		os.Exit(2)
@@ -449,16 +351,161 @@ func runAlias(args []string) {
 	fmt.Printf("%s → %s\n", name, device)
 }
 
+func runDaemon(args []string) {
+	sub := "start"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	switch sub {
+	case "start":
+		must(findmy.StartDaemon())
+	case "stop":
+		must(findmy.StopDaemon())
+		fmt.Println("daemon stopped")
+	case "status":
+		if findmy.DaemonRunning() {
+			fmt.Printf("daemon running (socket: %s)\n", findmy.DaemonSocket())
+		} else {
+			fmt.Println("daemon not running")
+			os.Exit(1)
+		}
+	case "install":
+		runDaemonInstall()
+	case "uninstall":
+		runDaemonUninstall()
+	default:
+		fmt.Fprintf(os.Stderr, "usage: findmy daemon [start|stop|status|install|uninstall]\n")
+		os.Exit(2)
+	}
+}
+
+func runDaemonInstall() {
+	// Resolve the real path of the findmy binary (follow symlinks so TCC
+	// grants attach to the canonical executable, not a symlink wrapper).
+	exe, err := os.Executable()
+	must(err)
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+
+	fmt.Println("Installing findmy daemon as a LaunchAgent...")
+
+	result, err := findmy.InstallDaemon(exe)
+	must(err)
+
+	if result.Error != nil {
+		fmt.Fprintf(os.Stderr, "install error: %s\n", *result.Error)
+		os.Exit(1)
+	}
+
+	fmt.Printf("  Binary: %s\n", result.BinaryPath)
+	fmt.Printf("  Plist:  %s\n", result.PlistPath)
+	fmt.Printf("  Log:    /tmp/findmy-cli/daemon.log\n")
+
+	if !result.Loaded {
+		fmt.Println("\nDaemon installed but failed to start (see log above).")
+		printTCCInstructions(result.BinaryPath)
+		os.Exit(1)
+	}
+	fmt.Println("\nDaemon started successfully (auto-starts at login).")
+
+	// Wait up to 8 s for the daemon socket to appear, then check TCC.
+	fmt.Print("\nChecking TCC permissions (asking daemon)...")
+	var perms *findmy.Permissions
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if findmy.DaemonRunning() {
+			raw, e := findmy.CallDaemon("permissions", struct{}{})
+			if e == nil {
+				var p findmy.Permissions
+				if json.Unmarshal(raw, &p) == nil {
+					perms = &p
+					break
+				}
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+		fmt.Print(".")
+	}
+	fmt.Println()
+
+	if perms == nil {
+		fmt.Println("  (daemon did not respond — check /tmp/findmy-cli/daemon.log)")
+		printTCCInstructions(result.BinaryPath)
+		return
+	}
+
+	srIcon, axIcon := "✓", "✓"
+	allOK := true
+	if !perms.ScreenRecording {
+		srIcon, allOK = "✗", false
+	}
+	if !perms.Accessibility {
+		axIcon, allOK = "✗", false
+	}
+	fmt.Printf("  Screen Recording : %s\n", srIcon)
+	fmt.Printf("  Accessibility    : %s\n", axIcon)
+
+	if allOK {
+		fmt.Println("\nAll permissions granted — daemon is fully operational.")
+	} else {
+		printTCCInstructions(result.BinaryPath)
+	}
+}
+
+func runDaemonUninstall() {
+	result, err := findmy.UninstallDaemon()
+	must(err)
+	if !result.OK && result.Error != nil {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", *result.Error)
+	}
+	fmt.Println("Daemon stopped and LaunchAgent removed.")
+}
+
+func printTCCInstructions(binaryPath string) {
+	fmt.Printf(`
+Grant permissions to: %s  (and findmy-helper in the same directory)
+
+  Screen Recording
+    System Settings → Privacy & Security → Screen Recording → +
+    open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+
+  Accessibility
+    System Settings → Privacy & Security → Accessibility → +
+    open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+
+After granting, restart the daemon so macOS re-reads TCC:
+  findmy daemon stop && findmy daemon start &
+`, binaryPath)
+}
+
+func runMCP() {
+	must(findmy.ServeMCP())
+}
+
+// printPeople prints a human-readable people table to stdout.
+func printPeople(people []findmy.Person) {
+	if len(people) == 0 {
+		fmt.Println("(no people found)")
+		return
+	}
+	sort.SliceStable(people, func(i, j int) bool { return people[i].Name < people[j].Name })
+	for _, p := range people {
+		fmt.Printf("%s\n  %s", p.Name, p.Location)
+		if p.Staleness != "" {
+			fmt.Printf("  (%s)", p.Staleness)
+		}
+		if p.Distance != "" {
+			fmt.Printf("  [%s]", p.Distance)
+		}
+		fmt.Println()
+	}
+}
+
 func emitJSON(v any) {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(v)
-}
-
-func cleanup(path string, keep bool) {
-	if !keep {
-		_ = os.Remove(path)
-	}
 }
 
 func must(err error) {
