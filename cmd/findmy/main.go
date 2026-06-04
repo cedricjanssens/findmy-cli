@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/oshahine/findmy-cli/internal/findmy"
 )
@@ -49,7 +51,7 @@ USAGE
   findmy phone <device|alias> [--keep]
   findmy ring <device|alias> [--confirm] [--keep]
   findmy alias [<name> <device>] [--delete <name>]
-  findmy daemon [start|stop|status]
+  findmy daemon [install|uninstall|start|stop|status]
   findmy mcp
 
 FLAGS
@@ -63,9 +65,11 @@ DAEMON MODE (recommended)
   findmy binary, and all other callers (terminals, scripts, MCP clients)
   delegate to it without needing their own TCC grants.
 
-    findmy daemon start &          # start in background
+    findmy daemon install          # install LaunchAgent + check TCC
+    findmy daemon start &          # start manually (if not using install)
     findmy daemon status           # check if running
     findmy daemon stop             # stop the daemon
+    findmy daemon uninstall        # remove LaunchAgent
 
 MCP SERVER
   "findmy mcp" starts a Model Context Protocol server over stdio.
@@ -392,10 +396,114 @@ func runDaemon(args []string) {
 			fmt.Println("daemon not running")
 			os.Exit(1)
 		}
+	case "install":
+		runDaemonInstall()
+	case "uninstall":
+		runDaemonUninstall()
 	default:
-		fmt.Fprintf(os.Stderr, "usage: findmy daemon [start|stop|status]\n")
+		fmt.Fprintf(os.Stderr, "usage: findmy daemon [start|stop|status|install|uninstall]\n")
 		os.Exit(2)
 	}
+}
+
+func runDaemonInstall() {
+	// Resolve the real path of the findmy binary (follow symlinks so TCC
+	// grants attach to the canonical executable, not a symlink wrapper).
+	exe, err := os.Executable()
+	must(err)
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+
+	fmt.Println("Installing findmy daemon as a LaunchAgent...")
+
+	result, err := findmy.InstallDaemon(exe)
+	must(err)
+
+	if result.Error != nil {
+		fmt.Fprintf(os.Stderr, "install error: %s\n", *result.Error)
+		os.Exit(1)
+	}
+
+	fmt.Printf("  Binary: %s\n", result.BinaryPath)
+	fmt.Printf("  Plist:  %s\n", result.PlistPath)
+	fmt.Printf("  Log:    /tmp/findmy-cli/daemon.log\n")
+
+	if !result.Loaded {
+		fmt.Println("\nDaemon installed but failed to start (see log above).")
+		printTCCInstructions(result.BinaryPath)
+		os.Exit(1)
+	}
+	fmt.Println("\nDaemon started successfully (auto-starts at login).")
+
+	// Wait up to 8 s for the daemon socket to appear, then check TCC.
+	fmt.Print("\nChecking TCC permissions (asking daemon)...")
+	var perms *findmy.Permissions
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if findmy.DaemonRunning() {
+			raw, e := findmy.CallDaemon("permissions", struct{}{})
+			if e == nil {
+				var p findmy.Permissions
+				if json.Unmarshal(raw, &p) == nil {
+					perms = &p
+					break
+				}
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+		fmt.Print(".")
+	}
+	fmt.Println()
+
+	if perms == nil {
+		fmt.Println("  (daemon did not respond — check /tmp/findmy-cli/daemon.log)")
+		printTCCInstructions(result.BinaryPath)
+		return
+	}
+
+	srIcon, axIcon := "✓", "✓"
+	allOK := true
+	if !perms.ScreenRecording {
+		srIcon, allOK = "✗", false
+	}
+	if !perms.Accessibility {
+		axIcon, allOK = "✗", false
+	}
+	fmt.Printf("  Screen Recording : %s\n", srIcon)
+	fmt.Printf("  Accessibility    : %s\n", axIcon)
+
+	if allOK {
+		fmt.Println("\nAll permissions granted — daemon is fully operational.")
+	} else {
+		printTCCInstructions(result.BinaryPath)
+	}
+}
+
+func runDaemonUninstall() {
+	result, err := findmy.UninstallDaemon()
+	must(err)
+	if !result.OK && result.Error != nil {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", *result.Error)
+	}
+	fmt.Println("Daemon stopped and LaunchAgent removed.")
+}
+
+func printTCCInstructions(binaryPath string) {
+	fmt.Printf(`
+Grant permissions to: %s  (and findmy-helper in the same directory)
+
+  Screen Recording
+    System Settings → Privacy & Security → Screen Recording → +
+    open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+
+  Accessibility
+    System Settings → Privacy & Security → Accessibility → +
+    open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+
+After granting, restart the daemon so macOS re-reads TCC:
+  findmy daemon stop && findmy daemon start &
+`, binaryPath)
 }
 
 func runMCP() {
