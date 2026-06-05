@@ -6,6 +6,23 @@ GO_BIN := $(BIN)/findmy
 FACE_SRC := helpers/face-detect/face-detect.swift
 FACE_BIN := $(BIN)/face-detect
 
+# Stable code-signing identity. When this identity exists in the keychain, the
+# built binaries are signed with it so their TCC designated requirement is
+# cdhash-independent — Screen Recording / Accessibility grants then survive
+# rebuilds instead of breaking on every `make` (ad-hoc signing pins the cdhash).
+# Create it once with a self-signed code-signing cert named CODESIGN_ID.
+# If the identity is absent (e.g. CI, another machine), binaries stay ad-hoc.
+CODESIGN_ID ?= findmy-cli-signing
+
+define codesign_stable
+	@if security find-certificate -c "$(CODESIGN_ID)" >/dev/null 2>&1; then \
+		codesign -f -s "$(CODESIGN_ID)" -i com.findmy-cli.$(notdir $(1)) "$(1)" \
+			&& echo "signed $(1) with $(CODESIGN_ID)"; \
+	else \
+		echo "note: identity '$(CODESIGN_ID)' not in keychain — $(1) left ad-hoc"; \
+	fi
+endef
+
 .PHONY: all build helper face-detect clean install
 
 all: build
@@ -19,6 +36,7 @@ face-detect: $(FACE_BIN)
 $(HELPER_BIN): $(HELPER_SRC)
 	@mkdir -p $(BIN)
 	swiftc -O -o $@ $<
+	$(call codesign_stable,$@)
 
 $(FACE_BIN): $(FACE_SRC)
 	@mkdir -p $(BIN)
@@ -44,6 +62,7 @@ face-detect-models-status:
 $(GO_BIN): $(shell find cmd internal -name '*.go') go.mod
 	@mkdir -p $(BIN)
 	go build -o $@ ./cmd/findmy
+	$(call codesign_stable,$@)
 
 clean:
 	rm -rf $(BIN)
