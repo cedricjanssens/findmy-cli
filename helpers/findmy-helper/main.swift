@@ -82,6 +82,20 @@ func cmdOCR(_ args: [String]) {
     // Language correction mangles proper nouns ("Shahine" → "Sunshine"); names
     // come through cleaner with it off.
     req.usesLanguageCorrection = false
+    // This fork targets non-English macOS locales. Without recognitionLanguages
+    // Vision defaults to English only and mangles accented/localized text
+    // ("Bièvres" → "blevres", "maintenant" → "malntenant"). Recognize in the
+    // system's preferred languages, keeping English as a fallback for mixed UI
+    // tokens, and intersect with what Vision actually supports.
+    var langs = Locale.preferredLanguages
+    if !langs.contains(where: { $0.lowercased().hasPrefix("en") }) {
+        langs.append("en-US")
+    }
+    if let supported = try? req.supportedRecognitionLanguages() {
+        let filtered = langs.filter { supported.contains($0) }
+        if !filtered.isEmpty { langs = filtered }
+    }
+    req.recognitionLanguages = langs
     let handler = VNImageRequestHandler(cgImage: cg)
     do { try handler.perform([req]) } catch { die("vision failed: \(error)") }
     let h = Double(cg.height), w = Double(cg.width)
