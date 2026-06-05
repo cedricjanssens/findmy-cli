@@ -352,33 +352,178 @@ func ParsePeople(lines []TextLine, sidebarRightPx, textColMinPx, topMarginPx int
 		}
 		return rows[i].Y < rows[j].Y
 	})
+	rows = mergeWrappedEmails(rows)
 	rows = mergeWrappedContinuations(rows)
 
 	skip := GetAppStrings().SkipWords()
+	filtered := make([]TextLine, 0, len(rows))
+	for _, l := range rows {
+		if skip[strings.TrimSpace(l.Text)] {
+			continue
+		}
+		filtered = append(filtered, l)
+	}
+
+	// Group lines into one block per person. People are separated by a clearly
+	// larger vertical gap (~70px) than the name↔location gap within a card
+	// (~30px); the threshold sits between them, scaled by the line height so it
+	// holds across display scales. Measuring from the BOTTOM of the previous
+	// line keeps multi-line cards (wrapped emails) together. This replaces a
+	// brittle alternating name/location state machine that cascaded out of sync
+	// whenever a card lacked a clean location line.
+	gapThreshold := 3 * medianHeight(filtered) / 2
 
 	var people []Person
-	var current *Person
-	for _, l := range rows {
+	var block []TextLine
+	flush := func() {
+		if p, ok := personFromBlock(block); ok {
+			people = append(people, p)
+		}
+		block = nil
+	}
+	for i, l := range filtered {
+		if i > 0 {
+			prev := filtered[i-1]
+			if l.Y-(prev.Y+prev.Height) > gapThreshold {
+				flush()
+			}
+		}
+		block = append(block, l)
+	}
+	flush()
+	return people
+}
+
+// personFromBlock turns the lines of one sidebar card into a Person: the first
+// non-distance line is the name (with any merged email wrap), a distance line
+// fills Distance, and the next non-distance line is the location/staleness.
+// ok is false for a block with no name line (e.g. a stray distance fragment).
+func personFromBlock(block []TextLine) (Person, bool) {
+	var p Person
+	named := false
+	for _, l := range block {
 		txt := strings.TrimSpace(l.Text)
-		if skip[txt] {
+		if txt == "" {
 			continue
 		}
 		if isDistance(txt) {
-			if current != nil {
-				current.Distance = txt
+			if p.Distance == "" {
+				p.Distance = txt
 			}
 			continue
 		}
-		if current == nil || current.Location != "" {
-			people = append(people, Person{Name: txt, NameY: l.Y, NameX: l.X})
-			current = &people[len(people)-1]
+		if !named {
+			p.Name, p.NameX, p.NameY = txt, l.X, l.Y
+			named = true
 			continue
 		}
-		loc, stale := splitLocationStaleness(txt)
-		current.Location = loc
-		current.Staleness = stale
+		if p.Location == "" {
+			p.Location, p.Staleness = splitLocationStaleness(txt)
+		}
 	}
-	return people
+	return p, named
+}
+
+func medianHeight(rows []TextLine) int {
+	if len(rows) == 0 {
+		return 20
+	}
+	hs := make([]int, 0, len(rows))
+	for _, r := range rows {
+		h := r.Height
+		if h <= 0 {
+			h = 20
+		}
+		hs = append(hs, h)
+	}
+	sort.Ints(hs)
+	return hs[len(hs)/2]
+}
+
+// emailDomainIncomplete reports whether s ends with an email whose domain has
+// no dot yet — the tell-tale of a long address the narrow sidebar wrapped onto
+// the next line (e.g. "baptiste15.janssens@gma" + "il.com").
+func emailDomainIncomplete(s string) bool {
+	at := strings.LastIndex(s, "@")
+	if at < 0 {
+		return false
+	}
+	domain := strings.TrimSpace(s[at+1:])
+	return domain != "" && !strings.Contains(domain, ".")
+}
+
+// mergeWrappedEmails reattaches the tail of an email address that the sidebar
+// wrapped onto a following line, even when a right-aligned distance line sits
+// between them. It anchors on the reliable "incomplete domain" signal and only
+// pulls in a left-aligned fragment within ~2 line-heights below, leaving the
+// distance line (far to the right) in place. Without this, the wrapped tail
+// ("il.com") would be misread as the person's location.
+func mergeWrappedEmails(rows []TextLine) []TextLine {
+	used := make([]bool, len(rows))
+	for i := range rows {
+		if !emailDomainIncomplete(rows[i].Text) {
+			continue
+		}
+		h := rows[i].Height
+		if h <= 0 {
+			h = 20
+		}
+		merged := false
+		for j := i + 1; j < len(rows); j++ {
+			if rows[j].Y-rows[i].Y > 3*h { // too far below → different person
+				break
+			}
+			if used[j] || isDistance(rows[j].Text) {
+				continue // skip the interleaved right-aligned distance
+			}
+			if abs(rows[j].X-rows[i].X) > 2*h { // not left-aligned like the name
+				continue
+			}
+			// First left-aligned content line in this person's band decides it:
+			// merge only if it actually looks like a wrapped email tail, never a
+			// location line (those carry "•"/spaces). Then stop either way.
+			if looksLikeEmailTail(rows[j].Text) {
+				rows[i].Text = strings.TrimSpace(rows[i].Text) + strings.TrimSpace(rows[j].Text)
+				if b := rows[j].Y + rows[j].Height; b > rows[i].Y+rows[i].Height {
+					rows[i].Height = b - rows[i].Y // extend to cover the wrap line
+				}
+				used[j] = true
+				merged = true
+			}
+			break
+		}
+		// Address wrapped (incomplete domain) but OCR dropped the tail line:
+		// reserve its vertical space so the block grouper still attaches the
+		// location below it instead of splitting it into a separate person.
+		if !merged && rows[i].Height < 2*h {
+			rows[i].Height = 2 * h
+		}
+	}
+	out := make([]TextLine, 0, len(rows))
+	for i, l := range rows {
+		if !used[i] {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// looksLikeEmailTail reports whether s is a short single token that could be
+// the wrapped end of an email domain ("il.com", "ILCOm", ".com") — as opposed
+// to a location line, which carries a "•" separator and/or spaces.
+func looksLikeEmailTail(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.ContainsAny(s, " \t•") {
+		return false
+	}
+	return len([]rune(s)) <= 8
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
 
 // mergeWrappedContinuations folds OCR lines that Vision split across two
