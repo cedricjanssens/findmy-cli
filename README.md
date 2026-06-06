@@ -1,4 +1,4 @@
-# findmy-cli
+# findmy
 
 Query Apple's Find My from the command line via UI scraping.
 
@@ -24,9 +24,9 @@ Pick the channel that matches how you'll use it:
 | Goal | Channel | Command |
 |---|---|---|
 | Use `findmy` CLI from terminal | Homebrew | `brew install omarshahine/tap/findmy-cli` |
-| Use as OpenClaw plugin (chat tools) | ClawHub | `clawhub install findmy-cli` |
-| Use as Claude Code plugin | OpenClaw | `openclaw plugins install --link ~/GitHub/findmy-cli` |
-| Use as a Node library | NPM | `npm install findmy-cli` |
+| Use as OpenClaw plugin (chat tools) | ClawHub | `clawhub install findmy` |
+| Use as Claude Code plugin | OpenClaw | `openclaw plugins install --link ~/GitHub/findmy` |
+| Use as a Node library | NPM | `npm install findmy` |
 | Hack on the code | Source | `git clone … && make` |
 
 ### Homebrew (CLI)
@@ -42,13 +42,13 @@ First run will prompt for **Screen Recording** permission.
 ### ClawHub (OpenClaw plugin)
 
 ```bash
-clawhub install findmy-cli
+clawhub install findmy
 ```
 
 Registers `findmy_people` and `findmy_person` as OpenClaw tools. Shells out
 to the `findmy` binary — install that via Homebrew first.
-Listing: [`clawhub.com/p/findmy-cli`](https://clawhub.com/p/findmy-cli) ·
-NPM package: [`findmy-cli`](https://www.npmjs.com/package/findmy-cli).
+Listing: [`clawhub.com/p/findmy`](https://clawhub.com/p/findmy) ·
+NPM package: [`findmy`](https://www.npmjs.com/package/findmy).
 
 ### Source build
 
@@ -93,7 +93,7 @@ findmy alias Maman "iPhone14PM Christel"  # add/update
 findmy alias --delete Maman           # remove
 ```
 
-Aliases are stored in `~/.config/findmy-cli/aliases.json` and work with both
+Aliases are stored in `~/.config/findmy/aliases.json` and work with both
 `phone` and `ring` commands.
 
 ### Environment check
@@ -210,7 +210,7 @@ Then add an entry to `localeTable` in `internal/findmy/locale.go`.
 cmd/findmy/                       Go CLI (people, person, devices, phone, ring, alias)
 internal/findmy/findmy.go         Orchestration, sidebar parser, ring logic
 internal/findmy/locale.go         Locale detection + 41-language string table
-internal/findmy/aliases.go        Device alias resolution (~/.config/findmy-cli/aliases.json)
+internal/findmy/aliases.go        Device alias resolution (~/.config/findmy/aliases.json)
 helpers/findmy-helper/main.swift  window + ocr + click + setup-check subcommands
 bin/                              Build outputs
 scripts/                          Benchmarks, service optimization scripts

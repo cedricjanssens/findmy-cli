@@ -46,7 +46,7 @@ osascript -e 'tell application "System Events" to tell process "FindMy" to get n
 
 ```bash
 make              # Builds bin/findmy + bin/findmy-helper (needs Go 1.22+, swiftc)
-make install      # Copies to /usr/local/bin/
+make install      # Copies findmy + findmy-helper to Disque2 Apps ($APPS_DIR)
 make clean        # Removes bin/
 ```
 
