@@ -1,6 +1,7 @@
 package findmy
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 )
@@ -15,6 +16,9 @@ func ConfigDir() string {
 		return env
 	}
 	if exe, err := os.Executable(); err == nil {
+		if resolved, e := filepath.EvalSymlinks(exe); e == nil {
+			exe = resolved
+		}
 		return filepath.Join(filepath.Dir(exe), "..", "config")
 	}
 	home, _ := os.UserHomeDir()
@@ -29,6 +33,8 @@ func TmpDir() string {
 	if d == "" {
 		d = filepath.Join(os.TempDir(), "findmy")
 	}
-	_ = os.MkdirAll(d, 0o755)
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		fmt.Fprintf(os.Stderr, "findmy: warning: cannot create scratch dir %s: %v\n", d, err)
+	}
 	return d
 }

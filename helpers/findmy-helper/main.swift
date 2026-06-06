@@ -403,8 +403,14 @@ func cmdDaemonInstall(_ args: [String]) {
     let logPath = "\(configDir)/daemon.log"
 
     try? FileManager.default.createDirectory(atPath: laDir, withIntermediateDirectories: true)
-    try? FileManager.default.createDirectory(atPath: configDir, withIntermediateDirectories: true)
-    try? FileManager.default.createDirectory(atPath: tmpDir, withIntermediateDirectories: true)
+    do {
+        try FileManager.default.createDirectory(atPath: configDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: tmpDir, withIntermediateDirectories: true)
+    } catch {
+        emit(DaemonInstallResult(binaryPath: binaryPath, plistPath: plistPath, installed: false, loaded: false,
+            error: "cannot create config/tmp dirs from binary path \(binaryPath) (configDir=\(configDir)); pass --binary with the installed <root>/Apps/findmy/bin path: \(error.localizedDescription)"))
+        return
+    }
 
     // PATH still includes Homebrew (betterdisplaycli etc.); findmy finds its helper
     // as a sibling. FINDMY_CONFIG/FINDMY_TMP make the daemon deterministic.

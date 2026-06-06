@@ -7,7 +7,10 @@ GO_BIN := $(BIN)/findmy
 # Build toolchain: prefer the standalone Go in Infra (own upgrade path, off the
 # boot disk); fall back to whatever `go` is on PATH if it isn't installed yet.
 GOROOT_INFRA := /Volumes/Disque2/Infra/go/current
-GO := $(shell test -x $(GOROOT_INFRA)/bin/go && echo $(GOROOT_INFRA)/bin/go || command -v go)
+GO := $(shell test -x $(GOROOT_INFRA)/bin/go && echo $(GOROOT_INFRA)/bin/go || command -v go 2>/dev/null)
+ifeq ($(strip $(GO)),)
+$(error Go toolchain not found: install Go or mount $(GOROOT_INFRA))
+endif
 
 FACE_SRC := helpers/face-detect/face-detect.swift
 FACE_BIN := $(BIN)/face-detect
