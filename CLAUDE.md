@@ -68,10 +68,10 @@ make
 ./bin/findmy-helper permissions                              # Check TCC grants
 ./bin/findmy people --json --keep                            # List all people
 ./bin/findmy person "cedric.janssens@gmail.com" --json --keep # Specific person
-open /tmp/findmy-cli/people.png                              # Inspect screenshot
+open "$FINDMY_TMP/people.png"                                 # Inspect screenshot (default $TMPDIR/findmy)
 ```
 
-`--keep` preserves the screenshot in `/tmp/findmy-cli/` for debugging OCR issues.
+`--keep` preserves the screenshot in the scratch dir (`$FINDMY_TMP`, default `$TMPDIR/findmy`) for debugging OCR issues.
 
 ## Known localized app display names (41 languages)
 

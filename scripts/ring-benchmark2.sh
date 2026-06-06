@@ -3,7 +3,7 @@
 # NEVER clicks "Émettre un son". Only checks if it appears in OCR.
 
 HELPER="./bin/findmy-helper"
-RESULTS_DIR="/tmp/findmy-cli/benchmark2"
+RESULTS_DIR="${FINDMY_TMP:-/tmp/findmy-cli}/benchmark2"
 mkdir -p "$RESULTS_DIR"
 
 get_window_id() {
@@ -106,8 +106,8 @@ for run in $(seq 1 $total); do
     sleep 0.5
 
     # Find Christel
-    /usr/sbin/screencapture -x -l "$WID" -t png /tmp/findmy-cli/bench2-scan.png 2>/dev/null
-    POS=$($HELPER ocr /tmp/findmy-cli/bench2-scan.png 2>/dev/null | python3 -c "
+    /usr/sbin/screencapture -x -l "$WID" -t png ${FINDMY_TMP:-/tmp/findmy-cli}/bench2-scan.png 2>/dev/null
+    POS=$($HELPER ocr ${FINDMY_TMP:-/tmp/findmy-cli}/bench2-scan.png 2>/dev/null | python3 -c "
 import sys, json
 for l in json.load(sys.stdin):
     if 'iPhone14PM Christel' in l['text']:
@@ -118,8 +118,8 @@ for l in json.load(sys.stdin):
         # Scroll more
         for i in $(seq 1 5); do $HELPER scroll $SX $SY -3 2>/dev/null; sleep 0.15; done
         sleep 0.5
-        /usr/sbin/screencapture -x -l "$WID" -t png /tmp/findmy-cli/bench2-scan.png 2>/dev/null
-        POS=$($HELPER ocr /tmp/findmy-cli/bench2-scan.png 2>/dev/null | python3 -c "
+        /usr/sbin/screencapture -x -l "$WID" -t png ${FINDMY_TMP:-/tmp/findmy-cli}/bench2-scan.png 2>/dev/null
+        POS=$($HELPER ocr ${FINDMY_TMP:-/tmp/findmy-cli}/bench2-scan.png 2>/dev/null | python3 -c "
 import sys, json
 for l in json.load(sys.stdin):
     if 'iPhone14PM Christel' in l['text']:
@@ -135,7 +135,7 @@ for l in json.load(sys.stdin):
     # Compute scale
     IMG_W=$(python3 -c "
 import struct
-with open('/tmp/findmy-cli/bench2-scan.png','rb') as f:
+with open('${FINDMY_TMP:-/tmp/findmy-cli}/bench2-scan.png','rb') as f:
     f.read(16)
     print(struct.unpack('>I',f.read(4))[0])
 " 2>/dev/null)
@@ -203,8 +203,8 @@ for run in $(seq 1 $total); do
     for i in $(seq 1 20); do $HELPER scroll $SX $SY -3 2>/dev/null; sleep 0.12; done
     sleep 0.5
 
-    /usr/sbin/screencapture -x -l "$WID" -t png /tmp/findmy-cli/bench2-scan.png 2>/dev/null
-    POS=$($HELPER ocr /tmp/findmy-cli/bench2-scan.png 2>/dev/null | python3 -c "
+    /usr/sbin/screencapture -x -l "$WID" -t png ${FINDMY_TMP:-/tmp/findmy-cli}/bench2-scan.png 2>/dev/null
+    POS=$($HELPER ocr ${FINDMY_TMP:-/tmp/findmy-cli}/bench2-scan.png 2>/dev/null | python3 -c "
 import sys, json
 for l in json.load(sys.stdin):
     if 'iPhone14PM Christel' in l['text']:
@@ -218,7 +218,7 @@ for l in json.load(sys.stdin):
 
     IMG_W=$(python3 -c "
 import struct
-with open('/tmp/findmy-cli/bench2-scan.png','rb') as f:
+with open('${FINDMY_TMP:-/tmp/findmy-cli}/bench2-scan.png','rb') as f:
     f.read(16)
     print(struct.unpack('>I',f.read(4))[0])
 " 2>/dev/null)
@@ -285,8 +285,8 @@ for run in $(seq 1 $total); do
     for i in $(seq 1 20); do $HELPER scroll $SX $SY -3 2>/dev/null; sleep 0.12; done
     sleep 0.5
 
-    /usr/sbin/screencapture -x -l "$WID" -t png /tmp/findmy-cli/bench2-scan.png 2>/dev/null
-    POS=$($HELPER ocr /tmp/findmy-cli/bench2-scan.png 2>/dev/null | python3 -c "
+    /usr/sbin/screencapture -x -l "$WID" -t png ${FINDMY_TMP:-/tmp/findmy-cli}/bench2-scan.png 2>/dev/null
+    POS=$($HELPER ocr ${FINDMY_TMP:-/tmp/findmy-cli}/bench2-scan.png 2>/dev/null | python3 -c "
 import sys, json
 for l in json.load(sys.stdin):
     if 'iPhone14PM Christel' in l['text']:
@@ -300,7 +300,7 @@ for l in json.load(sys.stdin):
 
     IMG_W=$(python3 -c "
 import struct
-with open('/tmp/findmy-cli/bench2-scan.png','rb') as f:
+with open('${FINDMY_TMP:-/tmp/findmy-cli}/bench2-scan.png','rb') as f:
     f.read(16)
     print(struct.unpack('>I',f.read(4))[0])
 " 2>/dev/null)
@@ -320,8 +320,8 @@ with open('/tmp/findmy-cli/bench2-scan.png','rb') as f:
     sleep 2
 
     # OCR to find popup, click its (i)
-    /usr/sbin/screencapture -x -l "$WID" -t png /tmp/findmy-cli/bench2-popup.png 2>/dev/null
-    I_POS=$($HELPER ocr /tmp/findmy-cli/bench2-popup.png 2>/dev/null | python3 -c "
+    /usr/sbin/screencapture -x -l "$WID" -t png ${FINDMY_TMP:-/tmp/findmy-cli}/bench2-popup.png 2>/dev/null
+    I_POS=$($HELPER ocr ${FINDMY_TMP:-/tmp/findmy-cli}/bench2-popup.png 2>/dev/null | python3 -c "
 import sys, json
 # Find rightmost non-label text in map area
 best_right, best_y = 0, 0

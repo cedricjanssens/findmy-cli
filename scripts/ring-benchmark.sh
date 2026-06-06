@@ -7,7 +7,7 @@ WINDOW_X=2560
 WINDOW_Y=0
 SIDEBAR_X=$((WINDOW_X + 150))
 SIDEBAR_Y=$((WINDOW_Y + 540))
-RESULTS_DIR="/tmp/findmy-cli/benchmark"
+RESULTS_DIR="${FINDMY_TMP:-/tmp/findmy-cli}/benchmark"
 mkdir -p "$RESULTS_DIR"
 
 get_window_id() {
@@ -61,8 +61,8 @@ scroll_down() {
 
 find_christel_y() {
     local wid=$1
-    /usr/sbin/screencapture -x -l "$wid" -t png /tmp/findmy-cli/bench-scan.png 2>/dev/null
-    $HELPER ocr /tmp/findmy-cli/bench-scan.png 2>/dev/null | python3 -c "
+    /usr/sbin/screencapture -x -l "$wid" -t png ${FINDMY_TMP:-/tmp/findmy-cli}/bench-scan.png 2>/dev/null
+    $HELPER ocr ${FINDMY_TMP:-/tmp/findmy-cli}/bench-scan.png 2>/dev/null | python3 -c "
 import sys, json
 for l in json.load(sys.stdin):
     if 'iPhone14PM Christel' in l['text'] or 'iPhone14PM christel' in l['text'].lower():
@@ -123,8 +123,8 @@ approach_b() {
     sleep 2
 
     # OCR to find popup, click right of it (i button)
-    /usr/sbin/screencapture -x -l "$wid" -t png /tmp/findmy-cli/bench-popup.png 2>/dev/null
-    local coords=$($HELPER ocr /tmp/findmy-cli/bench-popup.png 2>/dev/null | python3 -c "
+    /usr/sbin/screencapture -x -l "$wid" -t png ${FINDMY_TMP:-/tmp/findmy-cli}/bench-popup.png 2>/dev/null
+    local coords=$($HELPER ocr ${FINDMY_TMP:-/tmp/findmy-cli}/bench-popup.png 2>/dev/null | python3 -c "
 import sys, json
 best_right = 0
 best_y = 0
@@ -212,8 +212,8 @@ approach_e() {
     sleep 2
 
     # Find popup text and click ON it (not to the right)
-    /usr/sbin/screencapture -x -l "$wid" -t png /tmp/findmy-cli/bench-popup.png 2>/dev/null
-    local coords=$($HELPER ocr /tmp/findmy-cli/bench-popup.png 2>/dev/null | python3 -c "
+    /usr/sbin/screencapture -x -l "$wid" -t png ${FINDMY_TMP:-/tmp/findmy-cli}/bench-popup.png 2>/dev/null
+    local coords=$($HELPER ocr ${FINDMY_TMP:-/tmp/findmy-cli}/bench-popup.png 2>/dev/null | python3 -c "
 import sys, json
 for l in json.load(sys.stdin):
     if l['x'] > 340 and ('christel' in l['text'].lower() or 'iPhone14PM' in l['text']):
