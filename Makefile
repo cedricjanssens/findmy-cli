@@ -3,6 +3,12 @@ BIN := bin
 HELPER_SRC := helpers/findmy-helper/main.swift
 HELPER_BIN := $(BIN)/findmy-helper
 GO_BIN := $(BIN)/findmy
+
+# Build toolchain: prefer the standalone Go in Infra (own upgrade path, off the
+# boot disk); fall back to whatever `go` is on PATH if it isn't installed yet.
+GOROOT_INFRA := /Volumes/Disque2/Infra/go/current
+GO := $(shell test -x $(GOROOT_INFRA)/bin/go && echo $(GOROOT_INFRA)/bin/go || command -v go)
+
 FACE_SRC := helpers/face-detect/face-detect.swift
 FACE_BIN := $(BIN)/face-detect
 
@@ -16,7 +22,7 @@ CODESIGN_ID ?= findmy-cli-signing
 
 define codesign_stable
 	@if security find-certificate -c "$(CODESIGN_ID)" >/dev/null 2>&1; then \
-		codesign -f -s "$(CODESIGN_ID)" -i com.findmy-cli.$(notdir $(1)) "$(1)" \
+		codesign -f -s "$(CODESIGN_ID)" -i com.findmy.$(notdir $(1)) "$(1)" \
 			&& echo "signed $(1) with $(CODESIGN_ID)"; \
 	else \
 		echo "note: identity '$(CODESIGN_ID)' not in keychain — $(1) left ad-hoc"; \
@@ -61,14 +67,19 @@ face-detect-models-status:
 
 $(GO_BIN): $(shell find cmd internal -name '*.go') go.mod
 	@mkdir -p $(BIN)
-	go build -o $@ ./cmd/findmy
+	$(GO) build -o $@ ./cmd/findmy
 	$(call codesign_stable,$@)
 
 clean:
 	rm -rf $(BIN)
 
-install: build $(FACE_BIN) face-detect-model
-	cp $(GO_BIN) $(HELPER_BIN) $(FACE_BIN) /usr/local/bin/
+# Install destination on Disque2 (override with APPS_DIR=... if needed).
+APPS_DIR ?= /Volumes/Disque2/Apps/findmy/bin
+
+install: build
+	@mkdir -p "$(APPS_DIR)"
+	cp $(GO_BIN) $(HELPER_BIN) "$(APPS_DIR)/"
+	@echo "Installed findmy + findmy-helper to $(APPS_DIR)"
 
 # Reinstall over Homebrew without sudo. Run `make claim` once first.
 BREW_BIN := $(shell brew --cellar findmy-cli 2>/dev/null)/0.1.0/bin
