@@ -58,7 +58,7 @@ FLAGS
   --json      output JSON instead of a human-readable table
   --zoom      click to fetch the precise street address (person only)
   --confirm   required for ring — actually plays the sound (default: dry-run)
-  --keep      preserve debug screenshots in /tmp/findmy-cli/
+  --keep      preserve debug screenshots in the scratch dir ($FINDMY_TMP)
 
 DAEMON MODE (recommended)
   Run the daemon once, grant Screen Recording + Accessibility to the
@@ -149,9 +149,7 @@ func parseOpts(args []string) (runOpts, []string) {
 }
 
 func tmpDir() string {
-	d := "/tmp/findmy-cli"
-	_ = os.MkdirAll(d, 0o755)
-	return d
+	return findmy.TmpDir()
 }
 
 func runPeople(args []string) {
@@ -400,7 +398,7 @@ func runDaemonInstall() {
 
 	fmt.Printf("  Binary: %s\n", result.BinaryPath)
 	fmt.Printf("  Plist:  %s\n", result.PlistPath)
-	fmt.Printf("  Log:    /tmp/findmy-cli/daemon.log\n")
+	fmt.Printf("  Log:    %s/daemon.log\n", findmy.ConfigDir())
 
 	if !result.Loaded {
 		fmt.Println("\nDaemon installed but failed to start (see log above).")
@@ -430,7 +428,7 @@ func runDaemonInstall() {
 	fmt.Println()
 
 	if perms == nil {
-		fmt.Println("  (daemon did not respond — check /tmp/findmy-cli/daemon.log)")
+		fmt.Printf("  (daemon did not respond — check %s/daemon.log)\n", findmy.ConfigDir())
 		printTCCInstructions(result.BinaryPath)
 		return
 	}

@@ -16,8 +16,7 @@ import (
 )
 
 func daemonDir() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "findmy-cli")
+	return ConfigDir()
 }
 
 // DaemonSocket returns the Unix socket path used by the daemon.
@@ -162,8 +161,7 @@ func dispatchDaemon(req daemonRPC) daemonRPC {
 		return daemonRPC{ID: req.ID, Result: b}
 	}
 
-	const tmp = "/tmp/findmy-cli"
-	os.MkdirAll(tmp, 0o755)
+	tmp := TmpDir()
 
 	daemonMu.Lock()
 	defer daemonMu.Unlock()

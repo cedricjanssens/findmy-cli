@@ -8,8 +8,7 @@ import (
 )
 
 func aliasPath() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "findmy-cli", "aliases.json")
+	return filepath.Join(ConfigDir(), "aliases.json")
 }
 
 func LoadAliases() map[string]string {

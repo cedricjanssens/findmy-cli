@@ -137,8 +137,7 @@ func mcpCall(rawParams json.RawMessage) (json.RawMessage, *mcpErr) {
 		return nil, &mcpErr{Code: -32602, Message: "invalid params"}
 	}
 
-	const tmp = "/tmp/findmy-cli"
-	os.MkdirAll(tmp, 0o755)
+	tmp := TmpDir()
 
 	var (
 		text    string
