@@ -1,3 +1,3 @@
-module github.com/oshahine/findmy-cli
+module github.com/cedricjanssens/findmy
 
 go 1.22

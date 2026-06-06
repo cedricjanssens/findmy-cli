@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oshahine/findmy-cli/internal/findmy"
+	"github.com/cedricjanssens/findmy/internal/findmy"
 )
 
 func main() {
