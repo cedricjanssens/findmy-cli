@@ -390,16 +390,27 @@ func cmdDaemonInstall(_ args: [String]) {
 
     let home = NSHomeDirectory()
     let laDir = "\(home)/Library/LaunchAgents"
-    let plistPath = "\(laDir)/com.findmy-cli.daemon.plist"
-    let logPath = "/tmp/findmy-cli/daemon.log"
+    let plistPath = "\(laDir)/com.findmy.daemon.plist"
+
+    // Derive config + tmp from the binary location without hardcoding the mount:
+    // <root>/Apps/findmy/bin/findmy  ->  config = <root>/Apps/findmy/config
+    //                                    tmp    = <root>/tmp/findmy
+    let binDir = (binaryPath as NSString).deletingLastPathComponent          // .../bin
+    let appDir = (binDir as NSString).deletingLastPathComponent              // .../findmy
+    let configDir = "\(appDir)/config"
+    let diskRoot = ((appDir as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent // <root>
+    let tmpDir = "\(diskRoot)/tmp/findmy"
+    let logPath = "\(configDir)/daemon.log"
 
     try? FileManager.default.createDirectory(atPath: laDir, withIntermediateDirectories: true)
-    try? FileManager.default.createDirectory(atPath: "/tmp/findmy-cli", withIntermediateDirectories: true)
+    try? FileManager.default.createDirectory(atPath: configDir, withIntermediateDirectories: true)
+    try? FileManager.default.createDirectory(atPath: tmpDir, withIntermediateDirectories: true)
 
-    // Build PATH that includes Homebrew so the daemon can find findmy-helper
+    // PATH still includes Homebrew (betterdisplaycli etc.); findmy finds its helper
+    // as a sibling. FINDMY_CONFIG/FINDMY_TMP make the daemon deterministic.
     let envPath = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"
     let pdict: [String: Any] = [
-        "Label": "com.findmy-cli.daemon",
+        "Label": "com.findmy.daemon",
         "ProgramArguments": [binaryPath, "daemon", "start"],
         "RunAtLoad": true,
         // Restart only on crash (non-zero exit). A clean `findmy daemon stop`
@@ -408,7 +419,10 @@ func cmdDaemonInstall(_ args: [String]) {
         "KeepAlive": ["SuccessfulExit": false],
         "StandardOutPath": logPath,
         "StandardErrorPath": logPath,
-        "EnvironmentVariables": ["HOME": home, "PATH": envPath]
+        "EnvironmentVariables": [
+            "HOME": home, "PATH": envPath,
+            "FINDMY_CONFIG": configDir, "FINDMY_TMP": tmpDir
+        ]
     ]
     guard let data = try? PropertyListSerialization.data(fromPropertyList: pdict, format: .xml, options: 0) else {
         emit(DaemonInstallResult(binaryPath: binaryPath, plistPath: plistPath, installed: false, loaded: false,
@@ -425,7 +439,7 @@ func cmdDaemonInstall(_ args: [String]) {
 
     let uid = getuid()
     let domain = "gui/\(uid)"
-    let label = "com.findmy-cli.daemon"
+    let label = "com.findmy.daemon"
 
     // bootstrap no-ops on an already-loaded service, so a re-install (e.g. after
     // an upgrade that changed the binary path) would silently keep running the
@@ -479,10 +493,10 @@ struct DaemonUninstallResult: Encodable {
 
 func cmdDaemonUninstall(_ args: [String]) {
     let home = NSHomeDirectory()
-    let plistPath = "\(home)/Library/LaunchAgents/com.findmy-cli.daemon.plist"
+    let plistPath = "\(home)/Library/LaunchAgents/com.findmy.daemon.plist"
     let uid = getuid()
     let domain = "gui/\(uid)"
-    let label = "com.findmy-cli.daemon"
+    let label = "com.findmy.daemon"
 
     // Reliably unload (retries past launchd's transient EIO), then remove the
     // plist. Judged by end state, so it's idempotent on an already-absent daemon.
