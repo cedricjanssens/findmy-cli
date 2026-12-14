@@ -440,16 +440,23 @@ func medianHeight(rows []TextLine) int {
 	return hs[len(hs)/2]
 }
 
-// emailDomainIncomplete reports whether s ends with an email whose domain has
-// no dot yet — the tell-tale of a long address the narrow sidebar wrapped onto
-// the next line (e.g. "baptiste15.janssens@gma" + "il.com").
+// emailDomainIncomplete reports whether s ends with an email whose domain is
+// cut short — the tell-tale of a long address the narrow sidebar wrapped onto
+// the next line: no dot yet ("baptiste15.janssens@gma" + "il.com"), or a wrap
+// right after the dot, which Localiser marks with a hyphen
+// ("eliott15.janssens@icloud.-" + "com").
 func emailDomainIncomplete(s string) bool {
 	at := strings.LastIndex(s, "@")
 	if at < 0 {
 		return false
 	}
-	domain := strings.TrimSpace(s[at+1:])
-	return domain != "" && !strings.Contains(domain, ".")
+	fields := strings.Fields(s[at+1:]) // a distance may follow ("@gmai 0,9km")
+	if len(fields) == 0 {
+		return false
+	}
+	domain := fields[0]
+	return !strings.Contains(domain, ".") || strings.HasSuffix(domain, ".") ||
+		strings.HasSuffix(domain, "-")
 }
 
 // mergeWrappedEmails reattaches the tail of an email address that the sidebar
@@ -483,7 +490,9 @@ func mergeWrappedEmails(rows []TextLine) []TextLine {
 			// merge only if it actually looks like a wrapped email tail, never a
 			// location line (those carry "•"/spaces). Then stop either way.
 			if looksLikeEmailTail(rows[j].Text) {
-				rows[i].Text = strings.TrimSpace(rows[i].Text) + strings.TrimSpace(rows[j].Text)
+				// Drop the hyphen Localiser draws at the wrap ("icloud.-").
+				head := strings.TrimSuffix(strings.TrimSpace(rows[i].Text), "-")
+				rows[i].Text = head + strings.TrimSpace(rows[j].Text)
 				if b := rows[j].Y + rows[j].Height; b > rows[i].Y+rows[i].Height {
 					rows[i].Height = b - rows[i].Y // extend to cover the wrap line
 				}
